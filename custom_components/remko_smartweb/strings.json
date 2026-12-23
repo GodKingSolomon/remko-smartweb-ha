@@ -387,16 +387,37 @@
         "name": "WPM heating water target temperature"
       },
       "wpm_dhw_mode": {
-        "name": "WPM DHW mode"
+        "name": "WPM DHW mode",
+        "state": {
+          "automatic_comfort": "Automatic comfort",
+          "automatic_eco": "Automatic eco",
+          "solar_pv_only": "Solar / PV only",
+          "off": "Off"
+        }
       },
       "wpm_main_mode": {
-        "name": "WPM main mode"
+        "name": "WPM main mode",
+        "state": {
+          "auto": "Auto",
+          "heating": "Heating",
+          "standby": "Standby",
+          "cooling": "Cooling"
+        }
       },
       "wpm_time_mode": {
-        "name": "WPM time mode"
+        "name": "WPM time mode",
+        "state": {
+          "reduction": "Reduction",
+          "deactivation": "Deactivation"
+        }
       },
       "wpm_user_profile": {
-        "name": "WPM user profile"
+        "name": "WPM user profile",
+        "state": {
+          "profile_a": "Profile A",
+          "profile_b": "Profile B",
+          "profile_c": "Profile C"
+        }
       },
       "wpm_setpoint_ch": {
         "name": "WPM CH setpoint"
@@ -423,16 +444,139 @@
         "name": "Diagnostics"
       },
       "communication_status": {
-        "name": "Communication status"
+        "name": "Communication status",
+        "state": {
+          "ok": "OK",
+          "incomplete": "Incomplete",
+          "error": "Error",
+          "offline": "Offline"
+        }
       },
       "local_portal_status": {
-        "name": "Local MQTT status"
+        "name": "Local MQTT status",
+        "state": {
+          "connected": "Connected",
+          "disconnected": "Disconnected",
+          "error": "Error",
+          "disabled": "Disabled"
+        }
       },
       "last_sync": {
         "name": "Last Synchronisation"
       },
       "register_mapping_capture": {
-        "name": "Register mapping capture"
+        "name": "Register mapping capture",
+        "state": {
+          "idle": "Idle",
+          "running": "Running",
+          "completed": "Completed",
+          "failed": "Failed"
+        }
+      },
+      "wpm_thermal_energy_kwh": {
+        "name": "WPM thermal energy"
+      },
+      "wpm_electrical_energy_kwh": {
+        "name": "WPM electrical energy"
+      },
+      "wpm_environmental_energy_kwh": {
+        "name": "WPM environmental energy"
+      },
+      "wpm_heating_energy_kwh": {
+        "name": "WPM heating energy"
+      },
+      "wpm_dhw_energy_kwh": {
+        "name": "WPM DHW energy"
+      },
+      "wpm_co2_savings_kg": {
+        "name": "WPM CO2 savings"
+      },
+      "wpm_tree_equivalent": {
+        "name": "WPM tree equivalent"
+      },
+      "wpm_compressor_frequency_hz": {
+        "name": "Compressor frequency"
+      },
+      "wpm_hp1_pump_speed_pct": {
+        "name": "HP 1 pump speed"
+      },
+      "wpm_buffer_temp_b3": {
+        "name": "Buffer tank temperature B3"
+      },
+      "wpm_heating_actual_temp": {
+        "name": "Heating actual temperature"
+      },
+      "wpm_dhw_temp_b2": {
+        "name": "DHW actual temperature B2"
+      },
+      "wpm_circulation_target_temp": {
+        "name": "Circulation target temperature"
+      },
+      "wpm_circulation_temp_b6": {
+        "name": "Circulation actual temperature B6"
+      },
+      "wpm_flow_temp": {
+        "name": "Flow temperature"
+      },
+      "wpm_return_temp": {
+        "name": "Return temperature"
+      },
+      "wpm_condensing_temp": {
+        "name": "Condensing temperature"
+      },
+      "wpm_discharge_temp": {
+        "name": "Discharge line temperature"
+      },
+      "wpm_suction_temp": {
+        "name": "Suction gas temperature"
+      },
+      "wpm_register_temp": {
+        "name": "Register temperature"
+      },
+      "wpm_evaporating_temp": {
+        "name": "Evaporating temperature"
+      },
+      "wpm_outdoor_air_temp_am": {
+        "name": "Outdoor air temperature AM"
+      },
+      "wpm_water_inlet_temp": {
+        "name": "Water inlet temperature"
+      },
+      "wpm_water_outlet_temp": {
+        "name": "Water outlet temperature"
+      },
+      "wpm_circulation_setpoint_temp": {
+        "name": "Circulation setpoint temperature"
+      },
+      "wpm_norm_outdoor_temp_heating": {
+        "name": "Norm outdoor temp. (heating)"
+      },
+      "wpm_norm_outdoor_temp_cooling": {
+        "name": "Norm outdoor temp. (cooling)"
+      },
+      "wpm_actual_flow_rate": {
+        "name": "Actual flow rate"
+      },
+      "wpm_expansion_valve_pct": {
+        "name": "Expansion valve opening"
+      },
+      "wpm_evaporating_pressure_bar": {
+        "name": "Evaporating pressure"
+      },
+      "wpm_condensing_pressure_bar": {
+        "name": "Condensing pressure"
+      },
+      "wpm_demand_mode": {
+        "name": "Demand mode"
+      },
+      "wpm_dhw_demand_state": {
+        "name": "DHW demand"
+      },
+      "wpm_storage_energy_state": {
+        "name": "Storage energy"
+      },
+      "wpm_circulation_pump_q4": {
+        "name": "Circulation pump Q4"
       }
     },
     "switch": {
@@ -490,16 +634,37 @@
     },
     "select": {
       "wpm_dhw_mode": {
-        "name": "WPM DHW mode"
+        "name": "WPM DHW mode",
+        "state": {
+          "automatic_comfort": "Automatic comfort",
+          "automatic_eco": "Automatic eco",
+          "solar_pv_only": "Solar / PV only",
+          "off": "Off"
+        }
       },
       "wpm_main_mode": {
-        "name": "WPM main mode"
+        "name": "WPM main mode",
+        "state": {
+          "auto": "Auto",
+          "heating": "Heating",
+          "standby": "Standby",
+          "cooling": "Cooling"
+        }
       },
       "wpm_time_mode": {
-        "name": "WPM time mode"
+        "name": "WPM time mode",
+        "state": {
+          "reduction": "Reduction",
+          "deactivation": "Deactivation"
+        }
       },
       "wpm_user_profile": {
-        "name": "WPM user profile"
+        "name": "WPM user profile",
+        "state": {
+          "profile_a": "Profile A",
+          "profile_b": "Profile B",
+          "profile_c": "Profile C"
+        }
       }
     },
     "water_heater": {

@@ -26,6 +26,7 @@ from .const import (
     LOCAL_MQTT_MODE_PORTAL_BROKER,
 )
 from ._helpers import (
+    KNOWN_MQTT_VERSIONS,
     _extract_values_from_payload,
     _json_loads_maybe_wrapped,
     _mqtt_message_summary,
@@ -348,27 +349,37 @@ def discover_local_topic(
 def _local_probe_subscriptions(mode: str) -> list[tuple[str, int]]:
     subscriptions: list[tuple[str, int]] = []
     if mode in (LOCAL_MQTT_MODE_AUTO, LOCAL_MQTT_MODE_PORTAL_BROKER):
-        subscriptions.extend(
-            [
-                ("V04P27/+/HOST2PORTAL", 2),
-                ("V04P27/+/CLIENT2HOST", 2),
-            ]
-        )
+        for ver in KNOWN_MQTT_VERSIONS:
+            subscriptions.extend(
+                [
+                    (f"{ver}/+/HOST2PORTAL", 2),
+                    (f"{ver}/+/CLIENT2HOST", 2),
+                    (f"{ver}/+/HOST2CLIENT", 2),
+                ]
+            )
     if mode in (LOCAL_MQTT_MODE_AUTO, LOCAL_MQTT_MODE_DEVICE_MQTT):
+        for ver in KNOWN_MQTT_VERSIONS:
+            subscriptions.extend(
+                [
+                    (f"{ver}/+/HOST2CLIENT", 2),
+                    (f"{ver}/+/CLIENT2HOST", 2),
+                    (f"{ver}/+/RESP", 2),
+                ]
+            )
         subscriptions.extend(
             [
-                ("V04P26/+/HOST2CLIENT", 2),
-                ("V04P26/+/CLIENT2HOST", 2),
-                ("V04P26/+/RESP", 2),
-                ("V04P27/+/HOST2CLIENT", 2),
-                ("V04P27/+/CLIENT2HOST", 2),
-                ("V04P28/+/HOST2CLIENT", 2),
-                ("V04P28/+/CLIENT2HOST", 2),
                 ("+/SMTID/HOST2CLIENT", 2),
                 ("+/SMTID/CLIENT2HOST", 2),
             ]
         )
-    return subscriptions
+    # AUTO mode collects both portal-broker and device-mqtt patterns; deduplicate below.
+    deduped: list[tuple[str, int]] = []
+    seen: set[str] = set()
+    for topic, qos in subscriptions:
+        if topic not in seen:
+            seen.add(topic)
+            deduped.append((topic, qos))
+    return deduped
 
 
 def _normalize_mac(value: str | None) -> str | None:
@@ -396,11 +407,12 @@ def _read_arp_mac_for_host(host: str) -> str | None:
     return None
 
 
-def _stick_topic_from_mac(mac: str | None) -> str | None:
+def _stick_topic_from_mac(mac: str | None, version: str = "V04P27") -> str | None:
     normalized = _normalize_mac(mac)
     if not normalized:
         return None
-    return f"V04P27/SMT{normalized}"
+    prefix = (version or "V04P27").strip().upper()
+    return f"{prefix}/SMT{normalized}"
 
 
 def _targeted_response_diagnostic_subscriptions(topic: str | None) -> list[tuple[str, int]]:
@@ -416,7 +428,7 @@ def _targeted_response_diagnostic_subscriptions(topic: str | None) -> list[tuple
     channels = ("HOST2CLIENT", "PORTAL2CLIENT", "CLIENT2HOST", "RESP", "ESP")
     prefixes = tuple(
         f"{version}/{target}"
-        for version in ("V04P26", "V04P28")
+        for version in KNOWN_MQTT_VERSIONS
         for target in (sid, f"SMT{sid}")
     )
     return [(f"{prefix}/{channel}", 2) for prefix in prefixes for channel in channels]
@@ -428,10 +440,11 @@ def _classify_local_mqtt_topic(topic: str, mode: str) -> tuple[str, str] | None:
         return None
     direction = parts[-1]
     base_topic = "/".join(parts[:-1])
+    is_version_prefix = bool(re.fullmatch(r"V\d{2}P\d{2}", parts[0], flags=re.I))
     if (
         mode in (LOCAL_MQTT_MODE_AUTO, LOCAL_MQTT_MODE_PORTAL_BROKER)
         and len(parts) == 3
-        and parts[0] == "V04P27"
+        and is_version_prefix
         and direction == "HOST2PORTAL"
     ):
         return base_topic, LOCAL_MQTT_MODE_PORTAL_BROKER
@@ -439,7 +452,7 @@ def _classify_local_mqtt_topic(topic: str, mode: str) -> tuple[str, str] | None:
         mode in (LOCAL_MQTT_MODE_AUTO, LOCAL_MQTT_MODE_DEVICE_MQTT)
         and direction in {"HOST2CLIENT", "CLIENT2HOST", "RESP"}
         and (
-            parts[0] in {"V04P26", "V04P27", "V04P28"}
+            is_version_prefix
             or (len(parts) >= 3 and parts[-2] == "SMTID")
         )
     ):
@@ -561,11 +574,14 @@ class _MqttSession:
         command_topic: str | None = None,
         local_mqtt_mode: str = LOCAL_MQTT_MODE_AUTO,
         values_callback: Callable[[dict, str], None] | None = None,
+        version_callback: Callable[[str, str], None] | None = None,
     ) -> None:
         self.topic = topic
         self._command_topic = command_topic
         self._local_mqtt_mode = local_mqtt_mode
         self._values_callback = values_callback
+        self._version_callback = version_callback
+        self._probed_version_prefixes: set[str] = set()
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
         self._connected = threading.Event()
@@ -676,10 +692,9 @@ class _MqttSession:
                 continue
             seen_topics.add(topic)
             deduped_subscriptions.append((topic, qos))
-        subscriptions = deduped_subscriptions
-        client.subscribe(subscriptions)
+        client.subscribe(deduped_subscriptions)
         with self._lock:
-            self._subscribed_topics = [topic for topic, _qos in subscriptions]
+            self._subscribed_topics = [topic for topic, _qos in deduped_subscriptions]
             self._mqtt_connected = True
         self._connected.set()
 
@@ -714,12 +729,6 @@ class _MqttSession:
                 kind = str(summary.get("kind") or "unknown")
                 channel = str(msg.topic).rsplit("/", 1)[-1]
                 prefix = str(msg.topic).split("/", 1)[0]
-                if not hasattr(self, "_received_by_kind"):
-                    self._received_by_kind = {}
-                if not hasattr(self, "_received_by_channel"):
-                    self._received_by_channel = {}
-                if not hasattr(self, "_received_by_prefix"):
-                    self._received_by_prefix = {}
                 self._received_by_kind[kind] = self._received_by_kind.get(kind, 0) + 1
                 self._received_by_channel[channel] = self._received_by_channel.get(channel, 0) + 1
                 self._received_by_prefix[prefix] = self._received_by_prefix.get(prefix, 0) + 1
@@ -746,7 +755,7 @@ class _MqttSession:
                 if isinstance(obj, dict):
                     client_id = str(obj.get("CLIENT_ID") or "")
                     is_own_client2host = (
-                        str(msg.topic).endswith("/CLIENT2HOST")
+                        topic_text.endswith("/CLIENT2HOST")
                         and client_id
                         and client_id in getattr(self, "_outgoing_client_ids", ())
                     )
@@ -759,13 +768,33 @@ class _MqttSession:
                     if str(smt_user or "").isdigit():
                         self._last_smt_user = int(smt_user)
                 values = _extract_values_from_payload(text)
-                if isinstance(values, dict) and str(msg.topic).endswith(("/HOST2CLIENT", "/PORTAL2CLIENT")):
+                if isinstance(values, dict) and topic_text.endswith(("/HOST2CLIENT", "/PORTAL2CLIENT")):
                     self._last_values = values
                     self._last_seen_values = values
                     self._last_values_time = now
                     self._last_values_topic = topic_text
                     _values_callback_payload = (dict(values), topic_text)
                     self._cond.notify_all()
+                parts = topic_text.split("/")
+                if (
+                    len(parts) >= 3
+                    and re.fullmatch(r"V\d{2}P\d{2}", parts[0], flags=re.I)
+                    and (
+                        isinstance(values, dict)
+                        or (isinstance(obj, dict) and bool(obj.get("Rx")))
+                    )
+                ):
+                    detected_version = parts[0].upper()
+                    version_cb = getattr(self, "_version_callback", None)
+                    current_prefix = self.topic.split("/", 1)[0].upper() if self.topic else ""
+                    if version_cb is not None and detected_version != current_prefix:
+                        try:
+                            version_cb(detected_version, topic_text)
+                        except Exception:
+                            _LOGGER.debug(
+                                "MQTT version callback failed for topic %s",
+                                topic_text,
+                            )
                 local_portal_responder = getattr(
                     self,
                     "_local_mqtt_mode",
@@ -777,7 +806,7 @@ class _MqttSession:
                 )
                 _c2h_needs_reply = (
                     isinstance(obj, dict)
-                    and str(msg.topic).endswith("/CLIENT2HOST")
+                    and topic_text.endswith("/CLIENT2HOST")
                     and local_portal_responder
                     and not is_own_client2host
                     and "query_list" in obj
@@ -787,7 +816,7 @@ class _MqttSession:
                     self._no_c2h_warned = False
                 _h2p_needs_reply = (
                     isinstance(obj, dict)
-                    and str(msg.topic).endswith("/HOST2PORTAL")
+                    and topic_text.endswith("/HOST2PORTAL")
                     and local_portal_responder
                     and "SMT_ID" in obj
                 )
@@ -874,8 +903,6 @@ class _MqttSession:
             client_id = str(payload.get("CLIENT_ID") or "")
             if client_id:
                 with self._lock:
-                    if not hasattr(self, "_outgoing_client_ids"):
-                        self._outgoing_client_ids = deque(maxlen=20)
                     self._outgoing_client_ids.append(client_id)
         if str(topic).endswith("/ESP"):
             self._record_esp_publish(str(topic))
@@ -893,6 +920,49 @@ class _MqttSession:
         """Clear the cached Rx so the next wait_rx waits for a genuinely new RESP."""
         with self._cond:
             self._last_rx = None
+
+    def subscribe_version_candidates(
+        self,
+        sid: str | None,
+        versions: tuple[str, ...] = KNOWN_MQTT_VERSIONS,
+    ) -> list[str]:
+        """Subscribe to candidate version prefixes for SID to auto-detect the active one."""
+        if not _valid_credential_part(sid):
+            return []
+        sid_upper = sid.strip().upper()
+        channels = ("HOST2CLIENT", "PORTAL2CLIENT", "RESP", "CLIENT2HOST", "ESP")
+        new_topics: list[tuple[str, int]] = []
+        added: list[str] = []
+        with self._lock:
+            if not self._mqtt_connected or self._closed or self.client is None:
+                return []
+            client = self.client
+            existing = set(self._subscribed_topics)
+            for ver in versions:
+                prefix = f"{ver.strip().upper()}/{sid_upper}"
+                if prefix in self._probed_version_prefixes:
+                    continue
+                added.append(prefix)
+                for ch in channels:
+                    topic = f"{prefix}/{ch}"
+                    if topic not in existing:
+                        existing.add(topic)
+                        new_topics.append((topic, 2))
+        if not new_topics:
+            return []
+        try:
+            client.subscribe(new_topics)
+        except Exception as err:
+            _LOGGER.debug("Failed to subscribe MQTT version candidates: %s", err)
+            return []
+        with self._lock:
+            self._probed_version_prefixes.update(added)
+            existing = set(self._subscribed_topics)
+            for topic, _qos in new_topics:
+                if topic not in existing:
+                    existing.add(topic)
+                    self._subscribed_topics.append(topic)
+        return added
 
     # ── local-portal helpers ──────────────────────────────────────────────
 
@@ -980,6 +1050,7 @@ class _MqttSession:
     def diagnostic_snapshot(self):
         with self._cond:
             now = time.time()
+
             def _age(timestamp: float | None) -> float | None:
                 return round(now - timestamp, 1) if timestamp is not None else None
 
@@ -1004,9 +1075,9 @@ class _MqttSession:
                 "last_portal2host_age_s": _age(getattr(self, "_last_portal2host_time", None)),
                 "last_values": self._last_seen_values,
                 "received_non_tx_count": self._received_non_tx_count,
-                "received_by_kind": dict(getattr(self, "_received_by_kind", {})),
-                "received_by_channel": dict(getattr(self, "_received_by_channel", {})),
-                "received_by_prefix": dict(getattr(self, "_received_by_prefix", {})),
+                "received_by_kind": dict(self._received_by_kind),
+                "received_by_channel": dict(self._received_by_channel),
+                "received_by_prefix": dict(self._received_by_prefix),
                 "subscribed_topics": list(self._subscribed_topics),
                 "local_portal": self._local_portal,
                 "local_host2portal_mode": self._local_host2portal_mode,

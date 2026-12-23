@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 
 from homeassistant.config_entries import ConfigEntry
@@ -132,6 +133,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         local_mqtt_last_probe=local_mqtt_last_probe,
         local_mqtt_cloud_bridge=local_mqtt_cloud_bridge,
         local_mqtt_stick_host=local_mqtt_stick_host,
+        mqtt_version=entry.data.get("mqtt_version"),
     )
     coordinator = RemkoSmartWebCoordinator(
         hass,
@@ -158,6 +160,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     device_mac = getattr(client, "device_mac", None)
     if device_mac and entry.data.get(CONF_DEVICE_MAC) != device_mac:
         entry_data_update[CONF_DEVICE_MAC] = device_mac
+        changed_entry_data = True
+    detected_mqtt_version = getattr(client, "mqtt_version", None)
+    if detected_mqtt_version and entry.data.get("mqtt_version") != detected_mqtt_version:
+        entry_data_update["mqtt_version"] = detected_mqtt_version
         changed_entry_data = True
     if local_mqtt_host and client.topic and client.topic != local_mqtt_topic:
         entry_data_update[CONF_LOCAL_MQTT_TOPIC] = client.topic
@@ -237,7 +243,11 @@ def _infer_local_mqtt_mode_from_topic(topic: str | None) -> str | None:
     parts = topic.split("/")
     if len(parts) >= 2 and (parts[0] == "V04P28" or parts[-1] == "SMTID"):
         return LOCAL_MQTT_MODE_DEVICE_MQTT
-    if len(parts) >= 2 and parts[0] == "V04P27" and parts[1].upper().startswith("SMT"):
+    if (
+        len(parts) >= 2
+        and re.fullmatch(r"V\d{2}P\d{2}", parts[0], flags=re.I)
+        and parts[1].upper().startswith("SMT")
+    ):
         return LOCAL_MQTT_MODE_PORTAL_BROKER
     return None
 

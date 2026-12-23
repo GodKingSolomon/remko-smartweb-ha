@@ -17,6 +17,7 @@ _LOGGER = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 REDACTED = "[redacted]"
+KNOWN_MQTT_VERSIONS = ("V04P30", "V04P28", "V04P27", "V04P26")
 SENSITIVE_DEBUG_KEYS = {
     "access_key",
     "accesskey",
@@ -82,13 +83,13 @@ def _redact_debug_text(text: str) -> str:
     """Mask likely credentials and session identifiers before logging."""
     replacements = (
         (r"([?&](?:SID|SK)=)[^&\s\"']+", rf"\1{REDACTED}"),
-        (r"(V\d{{2}}P\d{{2}}/)[0-9A-Fa-f]{{16}}", rf"\1{REDACTED}"),
-        (r"([\"']?(?:SID|SK)[\"']?\s*[:=]\s*[\"']?)[0-9A-Fa-f]{{16}}([\"']?)", rf"\1{REDACTED}\2"),
+        (r"(V\d{2}P\d{2}/)[0-9A-Fa-f]{16}", rf"\1{REDACTED}"),
+        (r"([\"']?(?:SID|SK)[\"']?\s*[:=]\s*[\"']?)[0-9A-Fa-f]{16}([\"']?)", rf"\1{REDACTED}\2"),
         (r"\b(PHPSESSID=)[^;\s\"']+", rf"\1{REDACTED}"),
         (r"([\"']?CLIENT_ID[\"']?\s*[:=]\s*[\"']?)SMT[A-Za-z0-9]+([\"']?)", rf"\1{REDACTED}\2"),
         (r"([\"']?SMT_USER[\"']?\s*[:=]\s*[\"']?)\d+([\"']?)", rf"\1{REDACTED}\2"),
         (r"([\"']?(?:password|passwort|token|secret|access[_-]?key)[\"']?\s*[:=]\s*[\"']?)[^,}}\]\s\"']+([\"']?)", rf"\1{REDACTED}\2"),
-        (r"([A-Za-z0-9._%+-]+)@([A-Za-z0-9.-]+\.[A-Za-z]{{2,}})", REDACTED),
+        (r"([A-Za-z0-9._%+-]+)@([A-Za-z0-9.-]+\.[A-Za-z]{2,})", REDACTED),
     )
     for pattern, replacement in replacements:
         text = re.sub(pattern, replacement, text, flags=re.I)
@@ -318,10 +319,23 @@ def _valid_credential_part(value: str | None) -> bool:
     return re.fullmatch(r"[0-9A-Fa-f]{16}", text) is not None
 
 
-def _build_mqtt_topic(sid: str | None) -> str | None:
+def _infer_mqtt_version_from_text(text: str | None) -> str | None:
+    if not text:
+        return None
+    match_topic = re.search(r"\b(V\d{2}P\d{2})\b", text, flags=re.I)
+    if match_topic:
+        return match_topic.group(1).upper()
+    match_fw = re.search(r"\b4\.(\d{2})\b", text)
+    if match_fw:
+        return f"V04P{match_fw.group(1)}"
+    return None
+
+
+def _build_mqtt_topic(sid: str | None, version: str | None = None) -> str | None:
     if not _valid_credential_part(sid):
         return None
-    return f"{_VERSION}/{sid.strip().upper()}"
+    prefix = (version or _VERSION or "V04P27").strip().upper()
+    return f"{prefix}/{sid.strip().upper()}"
 
 
 def _extract_sid_sk_from_url(url: str):

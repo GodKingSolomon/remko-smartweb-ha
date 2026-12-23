@@ -680,7 +680,7 @@ def _parse_wpm_register_status(coils: dict[int, int], holding: dict[int, int]) -
     for value_id, register in (
         ("5734", 47),
         ("4110", 73),
-        ("4113", 82),
+        ("4113", 88),
     ):
         encoded = _hex_byte(coils.get(register))
         if encoded is not None:

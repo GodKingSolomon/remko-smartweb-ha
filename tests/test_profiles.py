@@ -65,7 +65,7 @@ from custom_components.remko_smartweb.profiles.diagnostics import DiagnosticsDev
 from custom_components.remko_smartweb.profiles.domestic_hot_water import DHW_MODE_VALUE_IDS, DomesticHotWaterDeviceProfile
 from custom_components.remko_smartweb.profiles.kwt import KwtDeviceProfile
 from custom_components.remko_smartweb.profiles.lte import LteDeviceProfile
-from custom_components.remko_smartweb.profiles.wpm import WpmDeviceProfile, WspDeviceProfile
+from custom_components.remko_smartweb.profiles.wpm import WkmDeviceProfile, WpmDeviceProfile, WspDeviceProfile
 from custom_components.remko_smartweb.profiles.value_mapping import ValueWriteSpec, build_value_write
 
 
@@ -304,7 +304,7 @@ class ProfileParsingTests(unittest.TestCase):
         coils = {}
         holding = {}
         coils.update(_parse_modbus_coils_rx(_modbus_coils_rx(1, 62, {47: 1}), 1, 62))
-        coils.update(_parse_modbus_coils_rx(_modbus_coils_rx(71, 171, {73: 1, 82: 1}), 71, 171))
+        coils.update(_parse_modbus_coils_rx(_modbus_coils_rx(71, 171, {73: 1, 82: 1, 88: 1}), 71, 171))
         holding.update(_parse_modbus_holding_rx(_modbus_holding_rx(1, 100, {50: 42}), 1))
         holding.update(_parse_modbus_holding_rx(_modbus_holding_rx(401, 16, {415: 45, 416: 48}), 401))
 
@@ -323,6 +323,85 @@ class ProfileParsingTests(unittest.TestCase):
         self.assertEqual(status["wpm_target_temperature"], 42)
         self.assertEqual(status["wpm_setpoint_ch"], 45)
         self.assertEqual(status["wpm_setpoint_hp"], 48)
+
+    def test_wpm_manual_defrost_uses_coil_88_for_read_and_write(self):
+        # Coil 82 is unrelated: ID 4113 must read coil 88, just like its write mapping.
+        values = _parse_wpm_register_status({82: 1, 88: 0}, {})
+        self.assertEqual(values["4113"], "00")
+        self.assertEqual(WpmDeviceProfile().parse_values_status(values)["wpm_manual_defrost"], 0)
+
+        values = _parse_wpm_register_status({82: 0, 88: 1}, {})
+        self.assertEqual(values["4113"], "01")
+        self.assertEqual(WpmDeviceProfile().parse_values_status(values)["wpm_manual_defrost"], 1)
+        self.assertEqual(_build_wpm_set_cmd("4113", "01"), "01050058FF000DE9")
+        self.assertEqual(_build_wpm_set_cmd("4113", "00"), "0105005800004C19")
+
+    def test_wkm_auto_profile_routes_queries_and_wkm_only_values(self):
+        profile = get_parser_profile("WKM 105 Pro")
+        self.assertIn(5600, profile.value_query_ids())
+        self.assertIn(5613, profile.value_query_ids())
+        self.assertNotIn(5600, get_parser_profile("WKF 120").value_query_ids())
+        self.assertIsInstance(get_device_profile("WKM 105 Pro", {}), WkmDeviceProfile)
+
+        # No generic WPM status IDs: a partial local MQTT update is still useful.
+        self.assertEqual(
+            profile.parse_values_status({"5600": "03E8", "5205": "0032"}),
+            {"unit": "C", "wpm_environmental_energy_kwh": 1000,
+             "wpm_compressor_frequency_hz": 50},
+        )
+        self.assertIsNone(profile.parse_values_status({"9999": "01"}))
+
+    def test_wkm_pro_telemetry_and_select_values(self):
+        profile = WkmDeviceProfile()
+        status = profile.parse_values_status(
+            {
+                "5105": "0102", "5119": "03E8", "5600": "03E7",
+                "5321": "001E", "5205": "0032", "5575": "003C",
+                "5131": "0140", "5038": "01C7", "5582": "0096",
+                "5613": "0038", "5615": "003C",
+                "1079": "02", "1951": "03", "1936": "01", "2149": "01",
+            }
+        )
+        expected = {
+            "wpm_thermal_energy_kwh": 1000,
+            "wpm_electrical_energy_kwh": 258,
+            "wpm_environmental_energy_kwh": 999,
+            "wpm_thermal_power_kw": 3.0,
+            "wpm_compressor_frequency_hz": 50,
+            "wpm_hp1_pump_speed_pct": 60,
+            "wpm_buffer_temp_b3": 32.0,
+            "wpm_dhw_target_temperature": 45.5,
+            "wpm_actual_flow_rate": 15.0,
+            "wpm_evaporating_pressure_bar": 5.6,
+            "wpm_expansion_valve_pct": 60,
+            "wpm_dhw_mode": "solar_pv_only",
+            "wpm_main_mode": "standby",
+            "wpm_user_profile": "profile_b",
+            "wpm_time_mode": "deactivation",
+        }
+        for key, value in expected.items():
+            with self.subTest(key=key):
+                self.assertEqual(status[key], value)
+
+        sensors = {key: kind for key, _name, kind in profile.sensors_for_data(status)}
+        self.assertEqual(sensors["wpm_environmental_energy_kwh"], "energy_kwh_jittery")
+        self.assertEqual(sensors["wpm_thermal_energy_kwh"], "energy_kwh")
+        self.assertEqual(sensors["wpm_compressor_frequency_hz"], "frequency_hz")
+        self.assertEqual(sensors["wpm_actual_flow_rate"], "flow_rate")
+        self.assertEqual(sensors["wpm_evaporating_pressure_bar"], "pressure_bar")
+        self.assertEqual(len(sensors), len(set(sensors)))
+
+        selects = {key: tuple(options) for key, _name, options in profile.select_descriptions}
+        self.assertIn("standby", selects["wpm_main_mode"])
+        self.assertIn("solar_pv_only", selects["wpm_dhw_mode"])
+        self.assertIn("profile_b", selects["wpm_user_profile"])
+        self.assertEqual(
+            profile.build_value_write(
+                {"wpm_main_mode": "standby", "wpm_dhw_mode": "solar_pv_only",
+                 "wpm_user_profile": "profile_b", "wpm_time_mode": "deactivation"}
+            ),
+            {"1079": "02", "1936": "01", "1951": "03", "2149": "01"},
+        )
 
     def test_build_ac_uart_set_cmds_use_frontend_esp_protocols(self):
         current = {
@@ -1028,6 +1107,37 @@ class ProfileParsingTests(unittest.TestCase):
             set(DHW_MODE_VALUE_IDS),
             set(translations["water_heater"]["domestic_hot_water"]["state"]) - {"off"},
         )
+
+    def test_wkm_icons_cover_sensors_without_suitable_device_class_icons(self):
+        """WKM status and jittery-energy sensors need explicit icons."""
+        icons = json.loads(
+            (COMPONENT_PATH / "icons.json").read_text(encoding="utf-8")
+        )["entity"]["sensor"]
+        strings = json.loads(
+            (COMPONENT_PATH / "strings.json").read_text(encoding="utf-8")
+        )["entity"]["sensor"]
+        custom_icon_keys = {
+            "wpm_environmental_energy_kwh",
+            "wpm_co2_savings_kg",
+            "wpm_tree_equivalent",
+            "wpm_hp1_pump_speed_pct",
+            "wpm_expansion_valve_pct",
+            "wpm_demand_mode",
+            "wpm_dhw_demand_state",
+            "wpm_storage_energy_state",
+            "wpm_circulation_pump_q4",
+            "local_portal_status",
+        }
+        for key in custom_icon_keys:
+            with self.subTest(key=key):
+                self.assertIn(key, strings)
+                self.assertTrue(icons[key]["default"].startswith("mdi:"))
+
+        for key in ("communication_status", "local_portal_status"):
+            with self.subTest(key=key):
+                self.assertEqual(
+                    set(icons[key]["state"]), set(strings[key]["state"])
+                )
 
     def test_translation_files_match_strings_structure(self):
         def leaf_paths(value, prefix=()):

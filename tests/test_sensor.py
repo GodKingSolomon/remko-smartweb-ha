@@ -37,6 +37,13 @@ class SensorDeviceClass:
     TEMPERATURE = "temperature"
     HUMIDITY = "humidity"
     TIMESTAMP = "timestamp"
+    ENUM = "enum"
+    ENERGY = "energy"
+    POWER = "power"
+    FREQUENCY = "frequency"
+    WEIGHT = "weight"
+    PRESSURE = "pressure"
+    VOLUME_FLOW_RATE = "volume_flow_rate"
 
 
 class SensorStateClass:
@@ -90,6 +97,30 @@ class UnitOfTemperature:
     FAHRENHEIT = "F"
 
 
+class UnitOfEnergy:
+    KILO_WATT_HOUR = "kWh"
+
+
+class UnitOfPower:
+    KILO_WATT = "kW"
+
+
+class UnitOfFrequency:
+    HERTZ = "Hz"
+
+
+class UnitOfMass:
+    KILOGRAMS = "kg"
+
+
+class UnitOfPressure:
+    BAR = "bar"
+
+
+class UnitOfVolumeFlowRate:
+    LITERS_PER_MINUTE = "L/min"
+
+
 class EntityRegistry:
     def __init__(self):
         self.entities = {}
@@ -122,6 +153,12 @@ ha_update_coordinator.UpdateFailed = UpdateFailed
 ha_const.PERCENTAGE = "%"
 ha_const.ATTR_TEMPERATURE = "temperature"
 ha_const.UnitOfTemperature = UnitOfTemperature
+ha_const.UnitOfEnergy = UnitOfEnergy
+ha_const.UnitOfPower = UnitOfPower
+ha_const.UnitOfFrequency = UnitOfFrequency
+ha_const.UnitOfMass = UnitOfMass
+ha_const.UnitOfPressure = UnitOfPressure
+ha_const.UnitOfVolumeFlowRate = UnitOfVolumeFlowRate
 
 sys.modules.setdefault("homeassistant", homeassistant)
 sys.modules.setdefault("homeassistant.components", ha_components)
@@ -148,8 +185,15 @@ sys.modules["homeassistant.helpers.update_coordinator"].UpdateFailed = UpdateFai
 sys.modules["homeassistant.const"].PERCENTAGE = "%"
 sys.modules["homeassistant.const"].ATTR_TEMPERATURE = "temperature"
 sys.modules["homeassistant.const"].UnitOfTemperature = UnitOfTemperature
+sys.modules["homeassistant.const"].UnitOfEnergy = UnitOfEnergy
+sys.modules["homeassistant.const"].UnitOfPower = UnitOfPower
+sys.modules["homeassistant.const"].UnitOfFrequency = UnitOfFrequency
+sys.modules["homeassistant.const"].UnitOfMass = UnitOfMass
+sys.modules["homeassistant.const"].UnitOfPressure = UnitOfPressure
+sys.modules["homeassistant.const"].UnitOfVolumeFlowRate = UnitOfVolumeFlowRate
 
 from custom_components.remko_smartweb.const import DOMAIN
+from custom_components.remko_smartweb.profiles.wpm import WkmDeviceProfile
 from custom_components.remko_smartweb.sensor import (
     LEGACY_DIAGNOSTIC_KEYS,
     RemkoSmartWebCommunicationStatusSensor,
@@ -208,6 +252,38 @@ class MutableDiagnosticClient:
 
 
 class SensorSetupTests(unittest.TestCase):
+    def test_wkm_5600_jitter_remains_measurement_not_total_increasing(self):
+        profile = WkmDeviceProfile()
+        coordinator = types.SimpleNamespace(hass=HomeAssistant(), data=None)
+        values = []
+        for raw, expected in (("03E8", 1000), ("03E7", 999), ("03E8", 1000)):
+            # Decreasing readings must not be interpreted as counter resets.
+            coordinator.data = profile.parse_values_status({"5600": raw})
+            key, name, kind = next(
+                spec for spec in profile.sensors_for_data(coordinator.data)
+                if spec[0] == "wpm_environmental_energy_kwh"
+            )
+            sensor = RemkoSmartWebSensor(coordinator, "WKM 105 Pro", key, name, kind)
+            self.assertEqual(sensor.native_value, expected)
+            self.assertEqual(sensor.native_unit_of_measurement, UnitOfEnergy.KILO_WATT_HOUR)
+            # ENERGY + MEASUREMENT is rejected by Home Assistant's sensor
+            # validation; this noisy reading must not be a meter entity.
+            self.assertIsNone(sensor.device_class)
+            self.assertEqual(sensor.state_class, SensorStateClass.MEASUREMENT)
+            self.assertNotEqual(sensor.state_class, SensorStateClass.TOTAL_INCREASING)
+            values.append(sensor.native_value)
+        self.assertEqual(values, [1000, 999, 1000])
+
+        # A truly monotonic energy register retains its normal counter class.
+        coordinator.data = profile.parse_values_status({"5119": "03E8"})
+        key, name, kind = next(
+            spec for spec in profile.sensors_for_data(coordinator.data)
+            if spec[0] == "wpm_thermal_energy_kwh"
+        )
+        regular = RemkoSmartWebSensor(coordinator, "WKM 105 Pro", key, name, kind)
+        self.assertEqual(regular.device_class, SensorDeviceClass.ENERGY)
+        self.assertEqual(regular.state_class, SensorStateClass.TOTAL_INCREASING)
+
     def test_regular_sensor_exposes_last_successful_value_update_attribute(self):
         hass = HomeAssistant()
 
@@ -341,7 +417,7 @@ class SensorSetupTests(unittest.TestCase):
         ]
         self.assertEqual(len(communication_entities), 1)
         communication = communication_entities[0]
-        self.assertEqual(communication.native_value, "degraded")
+        self.assertEqual(communication.native_value, "incomplete")
         self.assertEqual(communication.extra_state_attributes["connection_mode"], "cloud")
         self.assertTrue(communication.extra_state_attributes["last_status_cached"])
         self.assertFalse(communication.extra_state_attributes["last_resp_after_last_esp"])
@@ -387,7 +463,7 @@ class SensorSetupTests(unittest.TestCase):
         ]
         self.assertEqual(len(local_status_entities), 1)
         local_status = local_status_entities[0]
-        self.assertEqual(local_status.native_value, "ready")
+        self.assertEqual(local_status.native_value, "connected")
         self.assertEqual(local_status.extra_state_attributes["local_broker"], "192.168.2.4:1883")
         self.assertTrue(local_status.extra_state_attributes["checks"]["stick_seen"])
 

@@ -1,7 +1,20 @@
 from __future__ import annotations
 
-from homeassistant.components.sensor import SensorEntity, SensorDeviceClass, SensorStateClass
-from homeassistant.const import PERCENTAGE, UnitOfTemperature
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
+from homeassistant.const import (
+    PERCENTAGE,
+    UnitOfEnergy,
+    UnitOfFrequency,
+    UnitOfMass,
+    UnitOfPower,
+    UnitOfPressure,
+    UnitOfTemperature,
+    UnitOfVolumeFlowRate,
+)
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.config_entries import ConfigEntry
@@ -70,6 +83,7 @@ class RemkoSmartWebSensor(CoordinatorEntity, SensorEntity):
         self._kind = kind
         self._attr_has_entity_name = True
         self._attr_translation_key = key
+        self._attr_name = name
         if kind and kind.startswith("diagnostic_"):
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
         self._attr_unique_id = f"{device_name.lower().replace(' ', '_')}_{key}"
@@ -82,18 +96,34 @@ class RemkoSmartWebSensor(CoordinatorEntity, SensorEntity):
 
     @property
     def native_value(self):
-        return self.coordinator.data.get(self._key)
+        data = self.coordinator.data or {}
+        return data.get(self._key)
 
     @property
     def native_unit_of_measurement(self):
-        if self._kind != "temperature":
-            if self._kind == "percentage":
-                return PERCENTAGE
-            if self._kind in ("hours", "diagnostic_hours"):
-                return "h"
-            return None
-        unit = self.coordinator.data.get("unit", "C")
-        return UnitOfTemperature.FAHRENHEIT if unit == "F" else UnitOfTemperature.CELSIUS
+        data = self.coordinator.data or {}
+        if self._kind == "temperature":
+            unit = data.get("unit", "C")
+            return UnitOfTemperature.FAHRENHEIT if unit == "F" else UnitOfTemperature.CELSIUS
+        if self._kind in ("percentage", "pump_percentage"):
+            return PERCENTAGE
+        if self._kind in ("hours", "diagnostic_hours"):
+            return "h"
+        if self._kind in ("energy_kwh", "energy_kwh_jittery"):
+            return UnitOfEnergy.KILO_WATT_HOUR
+        if self._kind == "power_kw":
+            return UnitOfPower.KILO_WATT
+        if self._kind == "frequency_hz":
+            return UnitOfFrequency.HERTZ
+        if self._kind == "mass_kg":
+            return UnitOfMass.KILOGRAMS
+        if self._kind == "pressure_bar":
+            return UnitOfPressure.BAR
+        if self._kind == "flow_rate":
+            return UnitOfVolumeFlowRate.LITERS_PER_MINUTE
+        if self._kind == "valve_percentage":
+            return PERCENTAGE
+        return None
 
     @property
     def device_class(self):
@@ -101,28 +131,56 @@ class RemkoSmartWebSensor(CoordinatorEntity, SensorEntity):
             return SensorDeviceClass.TEMPERATURE
         if self._kind == "percentage":
             return SensorDeviceClass.HUMIDITY
+        if self._kind == "energy_kwh":
+            return SensorDeviceClass.ENERGY
+        # Home Assistant disallows energy + measurement. Register 5600 can
+        # decrease by ~1 kWh, so expose it as a measured value, not a meter.
+        if self._kind == "energy_kwh_jittery":
+            return None
+        if self._kind == "power_kw":
+            return SensorDeviceClass.POWER
+        if self._kind == "frequency_hz":
+            return SensorDeviceClass.FREQUENCY
+        if self._kind == "mass_kg":
+            return SensorDeviceClass.WEIGHT
+        if self._kind == "pressure_bar":
+            return SensorDeviceClass.PRESSURE
+        if self._kind == "flow_rate":
+            return SensorDeviceClass.VOLUME_FLOW_RATE
         return None
 
     @property
     def state_class(self):
-        if self._kind in ("temperature", "percentage"):
+        if self._kind in ("temperature", "percentage", "pump_percentage", "power_kw", "frequency_hz", "mass_kg", "pressure_bar", "flow_rate", "valve_percentage", "energy_kwh_jittery"):
             return SensorStateClass.MEASUREMENT
-        if self._kind in ("hours", "diagnostic_hours"):
+        if self._kind in ("hours", "diagnostic_hours", "energy_kwh", "counter"):
             return getattr(SensorStateClass, "TOTAL_INCREASING", SensorStateClass.MEASUREMENT)
         return None
 
     @property
     def extra_state_attributes(self):
+        data = self.coordinator.data or {}
         attrs = {}
         if self._key == "mxw_timer_schedule":
-            attrs["slots"] = self.coordinator.data.get("mxw_timer_slots", [])
+            attrs["slots"] = data.get("mxw_timer_slots", [])
         getter = getattr(self.coordinator, "last_value_update_time", None)
-        if not callable(getter):
-            return attrs or None
-        updated_at = getter(self._key)
-        if updated_at:
-            attrs["last_successful_value_update"] = updated_at
+        if callable(getter):
+            updated_at = getter(self._key)
+            if updated_at:
+                attrs["last_successful_value_update"] = updated_at
+        if self._key == "wpm_time_mode":
+            schedules = data.get("wpm_schedules")
+            if schedules:
+                attrs["schedules"] = schedules
         return attrs or None
+
+    @property
+    def suggested_display_precision(self) -> int | None:
+        if self._kind in ("temperature", "power_kw", "pressure_bar", "flow_rate"):
+            return 1
+        if self._kind in ("frequency_hz", "pump_percentage", "valve_percentage"):
+            return 0
+        return None
 
 
 class RemkoSmartWebLastSyncSensor(CoordinatorEntity, SensorEntity):
@@ -144,6 +202,9 @@ class RemkoSmartWebLastSyncSensor(CoordinatorEntity, SensorEntity):
     def native_value(self):
         return getattr(self.coordinator, "last_successful_update", None)
 
+_PROFILE_NAME_DE = {
+    "WKM 105 Pro Heat Pump": "WKM 105 Pro Wärmepumpe",
+}
 
 class RemkoSmartWebDiagnosticSensor(CoordinatorEntity, SensorEntity):
     def __init__(self, coordinator, client, device_name: str):
@@ -165,6 +226,10 @@ class RemkoSmartWebDiagnosticSensor(CoordinatorEntity, SensorEntity):
         value = self._client.diagnostic_metadata().get("Detected Profile")
         if value in (None, ""):
             return None
+        hass = getattr(self.coordinator, "hass", None)
+        lang = (getattr(getattr(hass, "config", None), "language", "") or "").lower()
+        if lang.startswith("de"):
+            return _PROFILE_NAME_DE.get(value, value)
         return value
 
     @property
@@ -192,10 +257,20 @@ class RemkoSmartWebRegisterMappingSensor(CoordinatorEntity, SensorEntity):
             manufacturer="REMKO",
             model="SmartWeb",
         )
+        self._attr_device_class = SensorDeviceClass.ENUM
+        self._attr_options = ["idle", "running", "completed", "failed"]
 
     @property
     def native_value(self):
-        return self._client.register_mapping_capture()["status"]
+        capture = self._client.register_mapping_capture()
+        value = capture.get("status") if isinstance(capture, dict) else None
+        # Map raw client/diagnostic states onto the fixed HA ENUM options so
+        # translations/de.json and en.json stay in sync with device_class ENUM.
+        if value == "waiting_for_baseline":
+            return "running"
+        if value == "capturing":
+            return "running"
+        return value if value in self._attr_options else None
 
     @property
     def extra_state_attributes(self):
@@ -207,6 +282,17 @@ class RemkoSmartWebRegisterMappingSensor(CoordinatorEntity, SensorEntity):
 
 
 class RemkoSmartWebCommunicationStatusSensor(CoordinatorEntity, SensorEntity):
+    # Map raw client/diagnostic states onto the fixed HA ENUM options so
+    # translations/de.json and en.json stay in sync with device_class ENUM.
+    _STATUS_MAP = {
+        "ready": "ok",
+        "ok": "ok",
+        "incomplete": "incomplete",
+        "degraded": "incomplete",
+        "error": "error",
+        "offline": "offline",
+    }
+
     def __init__(self, coordinator, client, device_name: str):
         super().__init__(coordinator)
         self._client = client
@@ -220,10 +306,15 @@ class RemkoSmartWebCommunicationStatusSensor(CoordinatorEntity, SensorEntity):
             manufacturer="REMKO",
             model="SmartWeb",
         )
+        self._attr_device_class = SensorDeviceClass.ENUM
+        self._attr_options = ["ok", "incomplete", "error", "offline"]
 
     @property
     def native_value(self):
-        return self._client.communication_diagnostics().get("status")
+        diagnostics = self._client.communication_diagnostics()
+        raw_status = diagnostics.get("status") if isinstance(diagnostics, dict) else None
+        mapped = self._STATUS_MAP.get(str(raw_status).lower()) if raw_status is not None else None
+        return mapped if mapped in self._attr_options else None
 
     @property
     def extra_state_attributes(self):
@@ -236,6 +327,19 @@ class RemkoSmartWebCommunicationStatusSensor(CoordinatorEntity, SensorEntity):
 
 
 class RemkoSmartWebLocalPortalStatusSensor(CoordinatorEntity, SensorEntity):
+    # Map raw client/diagnostic states onto the fixed HA ENUM options so
+    # translations/de.json and en.json stay in sync with device_class ENUM.
+    _STATUS_MAP = {
+        "ready": "connected",
+        "connected": "connected",
+        "incomplete": "disconnected",
+        "degraded": "disconnected",
+        "disconnected": "disconnected",
+        "error": "error",
+        "cloud": "disabled",
+        "disabled": "disabled",
+    }
+
     def __init__(self, coordinator, client, device_name: str):
         super().__init__(coordinator)
         self._client = client
@@ -249,10 +353,15 @@ class RemkoSmartWebLocalPortalStatusSensor(CoordinatorEntity, SensorEntity):
             manufacturer="REMKO",
             model="SmartWeb",
         )
+        self._attr_device_class = SensorDeviceClass.ENUM
+        self._attr_options = ["connected", "disconnected", "error", "disabled"]
 
     @property
     def native_value(self):
-        return self._client.local_portal_diagnostics().get("status")
+        diagnostics = self._client.local_portal_diagnostics()
+        raw_status = diagnostics.get("status") if isinstance(diagnostics, dict) else None
+        mapped = self._STATUS_MAP.get(str(raw_status).lower()) if raw_status is not None else None
+        return mapped if mapped in self._attr_options else None
 
     @property
     def extra_state_attributes(self):

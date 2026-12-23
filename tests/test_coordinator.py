@@ -323,6 +323,19 @@ requests = types.ModuleType("requests")
 requests.Session = object
 sys.modules.setdefault("requests", requests)
 
+# Test modules may load in either order. `setdefault` preserves a HA module
+# installed by test_sensor; merge the coordinator-specific stub API into it.
+# This only changes test-process modules, never production integration code.
+for stub, attrs in (
+    (ha_config_entries, ("ConfigEntry", "ConfigFlow", "OptionsFlow")),
+    (ha_core, ("HomeAssistant",)),
+    (ha_update_coordinator, ("DataUpdateCoordinator", "CoordinatorEntity", "UpdateFailed")),
+    (ha_entity, ("DeviceInfo",)),
+):
+    loaded = sys.modules[stub.__name__]
+    for attr in attrs:
+        setattr(loaded, attr, getattr(stub, attr))
+
 import custom_components.remko_smartweb.api as api_module
 import custom_components.remko_smartweb.client as client_module
 import custom_components.remko_smartweb.coordinator as coordinator_module
@@ -376,6 +389,23 @@ from custom_components.remko_smartweb.const import (
 )
 
 CoordinatorUpdateFailed = coordinator_module.UpdateFailed
+
+
+def _new_mqtt_session():
+    """Minimal unconnected session fixture; __new__ deliberately skips __init__."""
+    session = _MqttSession.__new__(_MqttSession)
+    session.topic = "V04P27/ABC"
+    session._received_by_kind = {}
+    session._received_by_channel = {}
+    session._received_by_prefix = {}
+    return session
+
+
+def _new_client():
+    """Bare client fixture with fields normally installed by __init__."""
+    client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+    client.mqtt_version = None
+    return client
 
 
 def _load_integration_module():
@@ -715,7 +745,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertIsNotNone(coordinator.last_successful_update)
 
     def test_mqtt_push_update_records_value_id_mapping_snapshot(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.profile = WpmDeviceProfile()
         client._last_status = None
         client._mqtt_values_callback = lambda *_args: None
@@ -735,7 +765,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(client._last_status_source, "mqtt_push_values")
 
     def test_register_mapping_capture_records_forward_and_reverse_changes(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client._record_register_mapping_update({"1082": "01C2", "5039": "0212"})
 
         client.start_register_mapping_capture()
@@ -757,7 +787,7 @@ class CoordinatorTests(unittest.TestCase):
         )
 
     def test_register_mapping_capture_waits_for_first_baseline(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
 
         client.start_register_mapping_capture()
         self.assertEqual(client.register_mapping_capture()["status"], "waiting_for_baseline")
@@ -770,7 +800,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(capture["observations_count"], 0)
 
     def test_mqtt_session_ignores_client2host_value_echo_as_status(self):
-        session = _MqttSession.__new__(_MqttSession)
+        session = _new_mqtt_session()
         session._lock = threading.Lock()
         session._cond = threading.Condition(session._lock)
         session._last_rx = None
@@ -806,7 +836,7 @@ class CoordinatorTests(unittest.TestCase):
 
     def test_mqtt_session_calls_values_callback_for_status_values(self):
         received = []
-        session = _MqttSession.__new__(_MqttSession)
+        session = _new_mqtt_session()
         session._lock = threading.Lock()
         session._cond = threading.Condition(session._lock)
         session._last_rx = None
@@ -830,7 +860,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(received, [({"5039": "0212"}, "V04P26/ABC/HOST2CLIENT")])
 
     def test_mqtt_session_accepts_portal2client_values_like_frontend(self):
-        session = _MqttSession.__new__(_MqttSession)
+        session = _new_mqtt_session()
         session._lock = threading.Lock()
         session._cond = threading.Condition(session._lock)
         session._last_rx = None
@@ -854,7 +884,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(session.last_smt_user(), 12345)
 
     def test_mqtt_session_handles_double_encoded_rx_payload(self):
-        session = _MqttSession.__new__(_MqttSession)
+        session = _new_mqtt_session()
         session._lock = threading.Lock()
         session._cond = threading.Condition(session._lock)
         session._last_rx = None
@@ -884,7 +914,7 @@ class CoordinatorTests(unittest.TestCase):
             def publish(self, topic, payload, qos=0, retain=False):
                 self.published.append((topic, json.loads(payload), qos, retain))
 
-        session = _MqttSession.__new__(_MqttSession)
+        session = _new_mqtt_session()
         session.topic = "V04P27/ABC"
         session.client = FakeMqttClient()
         session._lock = threading.Lock()
@@ -927,7 +957,7 @@ class CoordinatorTests(unittest.TestCase):
             def publish(self, topic, payload, qos=0, retain=False):
                 self.published.append((topic, json.loads(payload), qos, retain))
 
-        session = _MqttSession.__new__(_MqttSession)
+        session = _new_mqtt_session()
         session.topic = "V04P27/ABC"
         session.client = FakeMqttClient()
         session._lock = threading.Lock()
@@ -968,7 +998,7 @@ class CoordinatorTests(unittest.TestCase):
             def publish(self, topic, payload, qos=0, retain=False):
                 self.published.append((topic, json.loads(payload), qos, retain))
 
-        session = _MqttSession.__new__(_MqttSession)
+        session = _new_mqtt_session()
         session.topic = "V04P27/ABC"
         session.client = FakeMqttClient()
         session._lock = threading.Lock()
@@ -1007,7 +1037,7 @@ class CoordinatorTests(unittest.TestCase):
             def subscribe(self, subscriptions):
                 self.subscriptions = subscriptions
 
-        session = _MqttSession.__new__(_MqttSession)
+        session = _new_mqtt_session()
         session.topic = "V04P27/ABC"
         session._lock = threading.Lock()
         session._connected = threading.Event()
@@ -1033,7 +1063,7 @@ class CoordinatorTests(unittest.TestCase):
         )
 
     def test_mqtt_session_timeout_is_not_reported_as_connected(self):
-        session = _MqttSession.__new__(_MqttSession)
+        session = _new_mqtt_session()
         session._lock = threading.Lock()
         session._connected = threading.Event()
         session._closed = False
@@ -1046,7 +1076,7 @@ class CoordinatorTests(unittest.TestCase):
             def subscribe(self, subscriptions):
                 self.subscriptions = subscriptions
 
-        session = _MqttSession.__new__(_MqttSession)
+        session = _new_mqtt_session()
         session.topic = "V04P27/ABC"
         session._lock = threading.Lock()
         session._connected = threading.Event()
@@ -1078,7 +1108,7 @@ class CoordinatorTests(unittest.TestCase):
                 return False
 
         session = DisconnectedSession()
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client._mqtt = session
         client._mqtt_credentials_ready = lambda: True
 
@@ -1228,7 +1258,7 @@ class CoordinatorTests(unittest.TestCase):
             def subscribe(self, subscriptions):
                 self.subscriptions = subscriptions
 
-        session = _MqttSession.__new__(_MqttSession)
+        session = _new_mqtt_session()
         session.topic = "V04P27/0123456789ABCDEF"
         session._lock = threading.Lock()
         session._connected = threading.Event()
@@ -1261,7 +1291,7 @@ class CoordinatorTests(unittest.TestCase):
             def subscribe(self, subscriptions):
                 self.subscriptions = subscriptions
 
-        session = _MqttSession.__new__(_MqttSession)
+        session = _new_mqtt_session()
         session.topic = "V04P27/SMTABC"
         session._lock = threading.Lock()
         session._connected = threading.Event()
@@ -1287,7 +1317,7 @@ class CoordinatorTests(unittest.TestCase):
             def subscribe(self, subscriptions):
                 self.subscriptions = subscriptions
 
-        session = _MqttSession.__new__(_MqttSession)
+        session = _new_mqtt_session()
         session.topic = "V04P28/SMTID"
         session._lock = threading.Lock()
         session._connected = threading.Event()
@@ -1623,7 +1653,7 @@ class CoordinatorTests(unittest.TestCase):
             def subscribe(self, subscriptions):
                 self.subscriptions = subscriptions
 
-        session = _MqttSession.__new__(_MqttSession)
+        session = _new_mqtt_session()
         session.topic = "V04P27/SMTABC"
         session._command_topic = "V04P27/SIDABC"
         session._lock = threading.Lock()
@@ -1643,7 +1673,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertIn("V04P27/SIDABC/HOST2CLIENT", topics)
 
     def test_mqtt_session_records_failed_connack_for_diagnostics(self):
-        session = _MqttSession.__new__(_MqttSession)
+        session = _new_mqtt_session()
         session.topic = "V04P27/SMTABC"
         session._lock = threading.Lock()
         session._cond = threading.Condition(session._lock)
@@ -1676,7 +1706,7 @@ class CoordinatorTests(unittest.TestCase):
             def publish(self, topic, payload, qos=0, retain=False):
                 self.published.append((topic, json.loads(payload), qos, retain))
 
-        session = _MqttSession.__new__(_MqttSession)
+        session = _new_mqtt_session()
         session.topic = "V04P27/SMTABC"
         session.client = FakeMqttClient()
         session._lock = threading.Lock()
@@ -1723,7 +1753,7 @@ class CoordinatorTests(unittest.TestCase):
             def publish(self, topic, payload, qos=0, retain=False):
                 self.published.append((topic, json.loads(payload), qos, retain))
 
-        session = _MqttSession.__new__(_MqttSession)
+        session = _new_mqtt_session()
         session.topic = "V04P27/SMTABC"
         session.client = FakeMqttClient()
         session._lock = threading.Lock()
@@ -1767,7 +1797,7 @@ class CoordinatorTests(unittest.TestCase):
             def publish(self, topic, payload, qos=0, retain=False):
                 self.published.append((topic, json.loads(payload), qos, retain))
 
-        session = _MqttSession.__new__(_MqttSession)
+        session = _new_mqtt_session()
         session.topic = "V04P27/SMTABC"
         session._command_topic = "V04P27/SIDABC"
         session.client = FakeMqttClient()
@@ -1807,7 +1837,7 @@ class CoordinatorTests(unittest.TestCase):
             def publish(self, topic, payload, qos=0, retain=False):
                 self.published.append((topic, json.loads(payload), qos, retain))
 
-        session = _MqttSession.__new__(_MqttSession)
+        session = _new_mqtt_session()
         session.topic = "V04P27/SMTABC"
         session._command_topic = "V04P27/SIDABC"
         session.client = FakeMqttClient()
@@ -1844,7 +1874,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertFalse(session._no_c2h_warned)
 
     def test_local_portal_health_allows_initial_heartbeat_grace_period(self):
-        session = _MqttSession.__new__(_MqttSession)
+        session = _new_mqtt_session()
         session._local_host2portal_mode = True
         session._local_portal_started_time = time.time()
         session._last_c2h_time = 0.0
@@ -1862,7 +1892,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertFalse(_smartweb_value_matches("09", None))
 
     def test_cloud_mqtt_write_values_matches_main_client_id_and_query(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.sid = "0123456789ABCDEF"
         client.sk = "FEDCBA9876543210"
         client.topic = "V04P27/0123456789ABCDEF"
@@ -1889,7 +1919,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertTrue(payload["CLIENT_ID"].endswith("0123456789ABCDEF"))
 
     def test_local_mqtt_write_values_uses_non_stick_client_id(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.sid = "0123456789ABCDEF"
         client.sk = "FEDCBA9876543210"
         client.topic = "V04P27/0123456789ABCDEF"
@@ -1906,7 +1936,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertNotIn("0123456789ABCDEF", payload["CLIENT_ID"])
 
     def test_local_device_mqtt_write_values_uses_smartcontrol_client_id(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.sid = None
         client.sk = None
         client.topic = "V04P28/SMTID"
@@ -1925,7 +1955,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertFalse(payload["CLIENT_ID"].startswith("SMTHA"))
 
     def test_cloud_read_status_does_not_use_local_device_values_path(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.sid = "0123456789ABCDEF"
         client.sk = "FEDCBA9876543210"
         client.topic = "V04P27/0123456789ABCDEF"
@@ -1951,7 +1981,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(payload["CLIENT_ID"], "SMTACUARTTEST")
 
     def test_wpm_cloud_read_status_prefers_client2host_values(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.sid = "0123456789ABCDEF"
         client.sk = "FEDCBA9876543210"
         client.topic = "V04P27/0123456789ABCDEF"
@@ -1982,7 +2012,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertNotIn(1194, payload["query_list"])
 
     def test_local_device_mqtt_read_status_does_not_require_cloud_login(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.sid = None
         client.sk = None
         client.topic = "V04P26/SMTABCDEF123456/HOST2CLIENT".rsplit("/", 1)[0]
@@ -2014,7 +2044,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertNotIn("SMT_USER", payload)
 
     def test_wpm_write_falls_back_to_client2host_when_esp_readback_is_cached(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.device_name = "WKF 120"
         client.profile = WpmDeviceProfile()
         client._last_status_source = None
@@ -2051,7 +2081,7 @@ class CoordinatorTests(unittest.TestCase):
         )
 
     def test_cloud_mqtt_poll_values_matches_main_client_id(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.sid = "0123456789ABCDEF"
         client.sk = "FEDCBA9876543210"
         client.topic = "V04P27/0123456789ABCDEF"
@@ -2076,7 +2106,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertTrue(payload["CLIENT_ID"].endswith("0123456789ABCDEF"))
 
     def test_local_mqtt_poll_values_uses_non_stick_client_id(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.sid = "0123456789ABCDEF"
         client.sk = "FEDCBA9876543210"
         client.topic = "V04P27/0123456789ABCDEF"
@@ -2093,7 +2123,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertNotIn("0123456789ABCDEF", payload["CLIENT_ID"])
 
     def test_local_portal_diagnostics_marks_cached_status_degraded(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.sid = "0123456789ABCDEF"
         client.sk = "FEDCBA9876543210"
         client.topic = "V04P27/SMTABC"
@@ -2130,11 +2160,11 @@ class CoordinatorTests(unittest.TestCase):
         self.assertFalse(diagnostics["last_resp_after_last_esp"])
         self.assertEqual(
             diagnostics["last_esp_publish_topic"],
-            "V04P27/0123456789ABCDEF/ESP",
+            "V04P27/[redacted]/ESP",
         )
 
     def test_local_portal_diagnostics_treats_parsed_esp_status_as_ready(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.sid = "0123456789ABCDEF"
         client.sk = "FEDCBA9876543210"
         client.topic = "V04P27/SMTABC"
@@ -2176,7 +2206,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(client.communication_diagnostics()["status"], "ready")
 
     def test_diagnostics_treat_mqtt_push_values_as_fresh_status(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.sid = "0123456789ABCDEF"
         client.sk = "FEDCBA9876543210"
         client.topic = "V04P26/SMTABCDEF123456"
@@ -2230,7 +2260,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(communication_diagnostics["last_value_ids"], ["5039"])
 
     def test_cached_status_support_snapshot_is_debug_not_warning(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.device_name = "WKF 120"
         client.profile = WpmDeviceProfile()
         client.topic = "V04P26/SMTABCDEF123456"
@@ -2257,7 +2287,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(captured.records[0].levelno, logging.DEBUG)
 
     def test_communication_diagnostics_lists_observed_value_ids_numerically(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.topic = "V04P26/SMTABCDEF123456"
         client._local_mqtt_host = "192.168.2.50"
         client._local_mqtt_command_topic = "V04P26/SMTABCDEF123456"
@@ -2280,7 +2310,7 @@ class CoordinatorTests(unittest.TestCase):
         )
 
     def test_diagnostic_metadata_derives_mac_from_stick_topic(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.topic = "V04P27/SMT1C9DC263C758"
         client._local_mqtt_host = "192.168.2.4"
         client._local_mqtt_port = 1883
@@ -2297,7 +2327,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(client.diagnostic_metadata()["Portal MAC"], "1C9DC263C758")
 
     def test_mqtt_poll_values_uses_portal_device_id(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.sid = "0123456789ABCDEF"
         client.sk = "FEDCBA9876543210"
         client.topic = "V04P27/0123456789ABCDEF"
@@ -2317,7 +2347,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertTrue(payload["FORCE_RESPONSE"])
 
     def test_dhw_value_write_uses_rbw_esp_tx_before_client2host_fallback(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.sid = "0123456789ABCDEF"
         client.sk = "FEDCBA9876543210"
         client.topic = "V04P27/0123456789ABCDEF"
@@ -2337,7 +2367,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(payload, {"Tx": _build_rbw_set_cmd("1333", "0226"), "CLIENT_ID": "SMTACUARTTEST"})
 
     def test_kwt_value_write_uses_esp_tx_before_client2host_fallback(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.sid = "0123456789ABCDEF"
         client.sk = "FEDCBA9876543210"
         client.topic = "V04P27/0123456789ABCDEF"
@@ -2357,7 +2387,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(payload, {"Tx": _build_kwt_set_cmd("1190", "2B"), "CLIENT_ID": "SMTACUARTTEST"})
 
     def test_resolve_device_force_list_skips_stored_device_path(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.device_name = "DHW"
         client.device_path = "/stale-device"
         client._ensure_login = lambda: None
@@ -2384,7 +2414,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(resolved_paths, ["/fresh-device"])
 
     def test_local_mqtt_topic_discovery_keeps_local_topic_and_resolves_command_topic(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.device_name = "MXW"
         client.sid = None
         client.sk = None
@@ -2419,7 +2449,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertTrue(client._mqtt_credentials_ready())
 
     def test_local_mqtt_topic_discovery_prefers_unambiguous_stick_ip(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.device_name = "MXW"
         client.topic = None
         client._local_mqtt_host = "192.168.2.4"
@@ -2438,7 +2468,7 @@ class CoordinatorTests(unittest.TestCase):
             )
         )
         client_module._stick_topic_from_host = (
-            lambda host: "V04P27/SMT222222222222"
+            lambda host, *, version=None: "V04P27/SMT222222222222"
         )
         try:
             self.assertTrue(client._ensure_local_topic())
@@ -2449,7 +2479,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(client.topic, "V04P27/SMT222222222222")
 
     def test_stored_local_mqtt_topic_corrects_from_unambiguous_stick_ip(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.device_name = "MXW"
         client.topic = "V04P27/SMT111111111111"
         client._local_mqtt_host = "192.168.2.4"
@@ -2461,7 +2491,7 @@ class CoordinatorTests(unittest.TestCase):
 
         original_expected_topic = client_module._stick_topic_from_host
         client_module._stick_topic_from_host = (
-            lambda host: "V04P27/SMT222222222222"
+            lambda host, *, version=None: "V04P27/SMT222222222222"
         )
         try:
             self.assertTrue(client._ensure_local_topic())
@@ -2471,7 +2501,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(client.topic, "V04P27/SMT222222222222")
 
     def test_ensure_device_corrects_stored_local_mqtt_topic(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.device_name = "MXW"
         client.topic = "V04P27/SMT111111111111"
         client._local_mqtt_host = "192.168.2.4"
@@ -2484,7 +2514,7 @@ class CoordinatorTests(unittest.TestCase):
 
         original_expected_topic = client_module._stick_topic_from_host
         client_module._stick_topic_from_host = (
-            lambda host: "V04P27/SMT222222222222"
+            lambda host, *, version=None: "V04P27/SMT222222222222"
         )
         try:
             client._ensure_local_command_topic = lambda: None
@@ -2495,12 +2525,12 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(client.topic, "V04P27/SMT222222222222")
 
     def test_expected_stick_topic_refreshes_neighbor_once(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client._local_mqtt_stick_host = "192.168.2.88"
 
         calls = {"topic": 0, "refresh": 0}
 
-        def _topic_from_host(host):
+        def _topic_from_host(host, *, version=None):
             calls["topic"] += 1
             return None if calls["topic"] == 1 else "V04P27/SMT222222222222"
 
@@ -2527,7 +2557,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(calls["refresh"], 1)
 
     def test_set_value_ids_rejects_unconfirmed_readback_value(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.device_name = "DHW"
         client.profile = DomesticHotWaterDeviceProfile()
         client._ensure_login = lambda: None
@@ -2547,7 +2577,7 @@ class CoordinatorTests(unittest.TestCase):
             api_module.time.sleep = original_sleep
 
     def test_climate_value_write_allows_empty_response_as_pending(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.device_name = "MXW"
         client.profile = ClimateDeviceProfile()
         client._ensure_login = lambda: None
@@ -2560,7 +2590,7 @@ class CoordinatorTests(unittest.TestCase):
         client.set_value_ids({"1194": "02"})
 
     def test_climate_value_write_allows_timeout_as_pending(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.device_name = "MXW"
         client.profile = ClimateDeviceProfile()
         client._ensure_login = lambda: None
@@ -2573,7 +2603,7 @@ class CoordinatorTests(unittest.TestCase):
         client.set_value_ids({"1194": "02"})
 
     def test_wpm_value_write_allows_timeout_as_pending(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.device_name = "WKF 120"
         client.profile = WpmDeviceProfile()
         client._ensure_login = lambda: None
@@ -2589,7 +2619,7 @@ class CoordinatorTests(unittest.TestCase):
         client.set_value_ids({"2179": "001B"})
 
     def test_wpm_value_write_allows_mismatched_response_as_pending(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.device_name = "WKF 120"
         client.profile = WpmDeviceProfile()
         client._ensure_login = lambda: None
@@ -2733,7 +2763,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(client.value_writes, [{"1190": "2B"}])
         self.assertEqual(client.state_writes, [])
         self.assertEqual(coordinator.data["setpoint"], 20.0)
-        self.assertEqual(entity.target_temperature, 21.5)
+        self.assertEqual(entity.native_target_temperature, 21.5)
         self.assertTrue(entity.extra_state_attributes["pending_confirmation"])
         self.assertEqual(len(hass.scheduled_callbacks), 2)
 
@@ -3483,7 +3513,7 @@ class CoordinatorTests(unittest.TestCase):
             def publish(self, topic, payload):
                 self.published.append((topic, payload))
 
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.device_name = "MXW"
         client.topic = "V04P27/0123456789ABCDEF"
         client.profile = ClimateDeviceProfile()
@@ -3510,7 +3540,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(payload["CLIENT_ID"], "SMTACUARTTEST")
 
     def test_cloud_climate_set_publishes_esp_immediately(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.device_name = "MXW"
         client.topic = "V04P27/0123456789ABCDEF"
         client.profile = ClimateDeviceProfile()
@@ -3539,7 +3569,7 @@ class CoordinatorTests(unittest.TestCase):
         )
 
     def test_local_host2portal_climate_set_publishes_without_readback(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.device_name = "MXW"
         client.topic = "V04P27/SMTABCDEF123456"
         client._local_mqtt_command_topic = "V04P27/FEDCBA9876543210"
@@ -3570,7 +3600,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertIn("Tx", payload)
 
     def test_local_host2portal_climate_off_wraps_zero_checksum_to_byte(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.device_name = "WIFI Stick - Klima Erdgeschoss"
         client.topic = "V04P27/SMTABCDEF123456"
         client._local_mqtt_command_topic = "V04P27/FEDCBA9876543210"
@@ -3598,7 +3628,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(len(payload["Tx"]), 74)
 
     def test_climate_set_values_retries_stale_readback_before_mismatch_warning(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.device_name = "MXW"
         client.topic = "V04P27/0123456789ABCDEF"
         client.profile = ClimateDeviceProfile()
@@ -3637,7 +3667,7 @@ class CoordinatorTests(unittest.TestCase):
         self.assertFalse(any("readback mismatch" in msg for msg in warnings))
 
     def test_dhw_esp_write_does_not_fallback_on_cached_readback_mismatch(self):
-        client = RemkoSmartWebClient.__new__(RemkoSmartWebClient)
+        client = _new_client()
         client.device_name = "DHW"
         client.profile = DomesticHotWaterDeviceProfile()
         client._ensure_login = lambda: None

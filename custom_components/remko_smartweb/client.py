@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import urljoin
 
 from ._helpers import (
+    KNOWN_MQTT_VERSIONS,
     _build_mqtt_topic,
     _compact_mqtt_diagnostics,
     _debug_value,
@@ -23,6 +24,7 @@ from ._helpers import (
     _extract_smt_user_from_scripts,
     _extract_smt_user_from_text,
     _extract_smt_user_from_url,
+    _infer_mqtt_version_from_text,
     _normalize_device_name,
     _parsed_status_summary,
     _redact_debug_text,
@@ -109,6 +111,7 @@ class RemkoSmartWebClient:
         local_mqtt_last_probe: dict | None = None,
         local_mqtt_cloud_bridge: bool = False,
         local_mqtt_stick_host: str | None = None,
+        mqtt_version: str | None = None,
     ):
         self.email = email
         self.password = password
@@ -123,6 +126,11 @@ class RemkoSmartWebClient:
 
         self.sid = None
         self.sk = None
+        self.mqtt_version: str | None = (
+            mqtt_version.strip().upper()
+            if isinstance(mqtt_version, str) and mqtt_version.strip()
+            else _infer_mqtt_version_from_text(device_name)
+        )
         self.topic = local_mqtt_topic
         self.smt_user = None
         self.device_portal_id = None
@@ -217,6 +225,24 @@ class RemkoSmartWebClient:
     ) -> None:
         """Register a callback for push-style MQTT value updates."""
         self._mqtt_values_callback = callback
+
+    def _handle_mqtt_version_detected(self, version: str, topic: str) -> None:
+        normalized = (version or "").strip().upper()
+        if not normalized or self.mqtt_version == normalized:
+            return
+        old_topic = self.topic
+        self.mqtt_version = normalized
+        if self.sid and not self._local_mqtt_host:
+            new_topic = _build_mqtt_topic(self.sid, version=normalized)
+            if new_topic and new_topic != old_topic:
+                self.topic = new_topic
+                _LOGGER.info(
+                    "Detected active REMKO SmartWeb MQTT version %s for %r (topic %s -> %s)",
+                    normalized,
+                    self.device_name,
+                    _redact_debug_text(old_topic),
+                    _redact_debug_text(new_topic),
+                )
 
     @property
     def mqtt_broker_repair_required(self) -> bool:
@@ -355,9 +381,11 @@ class RemkoSmartWebClient:
             )
             topic = expected_topic
         self.topic = topic
+        parts = topic.split("/")
+        if parts and re.fullmatch(r"V\d{2}P\d{2}", parts[0], flags=re.I):
+            self.mqtt_version = parts[0].upper()
         if getattr(self, "_local_mqtt_mode", LOCAL_MQTT_MODE_AUTO) == LOCAL_MQTT_MODE_AUTO:
             self._local_mqtt_mode = detected_mode
-        parts = topic.split("/")
         if len(parts) >= 2 and getattr(self, "_local_mqtt_mode", LOCAL_MQTT_MODE_AUTO) != LOCAL_MQTT_MODE_DEVICE_MQTT:
             self.sid = parts[1]
         _LOGGER.info(
@@ -397,7 +425,7 @@ class RemkoSmartWebClient:
     def _expected_stick_topic(self) -> str | None:
         """Infer the configured stick's expected local topic, refreshing ARP once."""
         stick_host = getattr(self, "_local_mqtt_stick_host", None)
-        topic = _stick_topic_from_host(stick_host)
+        topic = _stick_topic_from_host(stick_host, version=self.mqtt_version)
         if (
             topic
             or not stick_host
@@ -406,7 +434,7 @@ class RemkoSmartWebClient:
             return topic
         self._local_mqtt_stick_neighbor_refreshed = True
         _refresh_neighbor(stick_host)
-        return _stick_topic_from_host(stick_host)
+        return _stick_topic_from_host(stick_host, version=self.mqtt_version)
 
     def _ensure_local_command_topic(self) -> None:
         """Resolve the SID-based ESP command topic while keeping the local topic.
@@ -423,7 +451,7 @@ class RemkoSmartWebClient:
         local_topic = self.topic
         try:
             self.resolve_device(force_list=False)
-            command_topic = _build_mqtt_topic(self.sid)
+            command_topic = _build_mqtt_topic(self.sid, version=self.mqtt_version)
             if command_topic:
                 self._local_mqtt_command_topic = command_topic
                 _LOGGER.info(
@@ -534,6 +562,8 @@ class RemkoSmartWebClient:
                 or getattr(profile, "supports_value_write", False)
             ) else "no",
         }
+        if self.mqtt_version:
+            metadata["MQTT Version"] = self.mqtt_version
         if self.device_portal_id:
             metadata["Portal ID"] = self.device_portal_id
         if self.device_portal_name:
@@ -922,6 +952,7 @@ class RemkoSmartWebClient:
                     self._local_mqtt_mode if self._local_mqtt_host else LOCAL_MQTT_MODE_AUTO
                 ),
                 values_callback=self._handle_mqtt_values_update,
+                version_callback=self._handle_mqtt_version_detected,
             )
         if not self._mqtt.ensure_connected():
             # Keep the existing Paho client. Its loop thread owns automatic
@@ -1018,14 +1049,16 @@ class RemkoSmartWebClient:
             hit = _extract_sid_sk_from_url(redirect_url)
             if hit:
                 self.sid, self.sk = hit
-                self.topic = _build_mqtt_topic(self.sid)
-                if not self.topic:
-                    raise DeviceResolveError("SID/SK or SMT_ID/SMT_KEY not found")
                 self.smt_user = self.smt_user or _extract_smt_user_from_url(redirect_url)
                 try:
                     r1 = self._account_request("get", url, allow_redirects=True, timeout=15)
                     if r1.ok:
                         self._apply_device_metadata(_extract_device_metadata_from_text(r1.text))
+                        inferred_ver = _infer_mqtt_version_from_text(
+                            f"{self.device_name} {self.device_type or ''} {r1.text[:2000]}"
+                        )
+                        if inferred_ver and not self.mqtt_version:
+                            self.mqtt_version = inferred_ver
                         self.smt_user = (
                             self.smt_user
                             or _extract_smt_user_from_url(r1.url)
@@ -1034,6 +1067,9 @@ class RemkoSmartWebClient:
                         )
                 except Exception as err:
                     _LOGGER.debug("Could not fetch SmartWeb device page for SMT_USER after redirect: %s", err)
+                self.topic = _build_mqtt_topic(self.sid, version=self.mqtt_version)
+                if not self.topic:
+                    raise DeviceResolveError("SID/SK or SMT_ID/SMT_KEY not found")
                 if self.smt_user is None:
                     _LOGGER.warning("SMT_USER not found in device page; CLIENT2HOST polling may be limited")
                 _LOGGER.debug(
@@ -1046,6 +1082,11 @@ class RemkoSmartWebClient:
         r1 = self._account_request("get", url, allow_redirects=True, timeout=15)
         r1.raise_for_status()
         self._apply_device_metadata(_extract_device_metadata_from_text(r1.text))
+        inferred_ver = _infer_mqtt_version_from_text(
+            f"{self.device_name} {self.device_type or ''} {r1.text[:2000]}"
+        )
+        if inferred_ver and not self.mqtt_version:
+            self.mqtt_version = inferred_ver
         hit = _extract_sid_sk_from_url(r1.url) or _extract_sid_sk_from_text(r1.text)
         if not hit:
             scripts = re.findall(r'<script[^>]+src="([^"]+)"', r1.text, flags=re.I)
@@ -1063,7 +1104,7 @@ class RemkoSmartWebClient:
         if not hit:
             raise DeviceResolveError("SID/SK or SMT_ID/SMT_KEY not found")
         self.sid, self.sk = hit
-        self.topic = _build_mqtt_topic(self.sid)
+        self.topic = _build_mqtt_topic(self.sid, version=self.mqtt_version)
         if not self.topic:
             raise DeviceResolveError("SID/SK or SMT_ID/SMT_KEY not found")
         self.smt_user = (
@@ -1187,7 +1228,15 @@ class RemkoSmartWebClient:
         if smt_user is not None:
             poll["SMT_USER"] = smt_user
         self._mqtt.publish(f"{self.topic}/CLIENT2HOST", poll)
-        return self._mqtt.wait_values(timeout=timeout)
+        values = self._mqtt.wait_values(timeout=timeout)
+        if values is None and not self._local_mqtt_host and self.sid:
+            added = self._mqtt.subscribe_version_candidates(self.sid, KNOWN_MQTT_VERSIONS)
+            if added:
+                retry_poll = dict(poll)
+                for prefix in added:
+                    self._mqtt.publish(f"{prefix}/CLIENT2HOST", retry_poll)
+                values = self._mqtt.wait_values(timeout=min(timeout, 5.0))
+        return values
 
     def _parse_values_status_update(
         self,
@@ -1863,10 +1912,50 @@ class RemkoSmartWebClient:
                     duration=time.monotonic() - started,
                 )
                 return parsed_values
-            parsed_wpm = self._read_status_wpm_modbus(started)
-            if parsed_wpm:
-                self._record_mqtt_readback_success()
-                return parsed_wpm
+
+            mqtt_diag = self._mqtt_diagnostic_snapshot() or {}
+            has_any_rx = mqtt_diag.get("last_resp_age_s") is not None
+            non_tx_count = mqtt_diag.get("received_non_tx_count", 0) or 0
+
+            if has_any_rx or non_tx_count > 0:
+                parsed_wpm = self._read_status_wpm_modbus(started)
+                if parsed_wpm:
+                    self._record_mqtt_readback_success()
+                    return parsed_wpm
+            else:
+                # Skip ESP Modbus fallback when no RX/non-TX traffic was observed to avoid
+                # unnecessary bus load and timeouts; reuse cached_last_status instead.
+                self._log_unsupported_payload(
+                    "wpm_modbus_skip_esp_fallback",
+                    values=values,
+                    mqtt_diagnostics=mqtt_diag,
+                )
+                if self._last_status:
+                    self._last_status_source = "cached_last_status"
+                    self._log_poll_summary(
+                        "cached_last_status",
+                        parsed=self._last_status,
+                        duration=time.monotonic() - started,
+                    )
+                    return self._last_status
+                if getattr(self.profile, "diagnostics_only", False):
+                    self._last_status = {"_diagnostics_only": True}
+                    self._last_status_source = "diagnostics_only"
+                    self._log_poll_summary(
+                        "diagnostics_only",
+                        parsed=self._last_status,
+                        duration=time.monotonic() - started,
+                    )
+                    return self._last_status
+
+            if self._last_status:
+                self._last_status_source = "cached_last_status"
+                self._log_poll_summary(
+                    "cached_last_status",
+                    parsed=self._last_status,
+                    duration=time.monotonic() - started,
+                )
+                return self._last_status
 
         tx = _build_status_cmd()
         payload = {"Tx": tx, "CLIENT_ID": "SMTACUARTTEST"}
@@ -1922,7 +2011,8 @@ class RemkoSmartWebClient:
 
         if self._local_mqtt_host and self._last_status:
             if (
-                not _auto_recovery_attempted
+                protocol_name != "wpm_modbus"
+                and not _auto_recovery_attempted
                 and self._maybe_auto_recover_local_mqtt()
             ):
                 recovered_status = self.read_status(_auto_recovery_attempted=True)
@@ -2658,14 +2748,15 @@ def _mac_from_stick_topic(topic: str | None) -> str | None:
     return None
 
 
-def _stick_topic_from_host(host: str | None) -> str | None:
-    """Infer the local V04P27/SMT<mac> topic for a remembered stick IP."""
+def _stick_topic_from_host(host: str | None, version: str | None = None) -> str | None:
+    """Infer the local V04Pxx/SMT<mac> topic for a remembered stick IP."""
     if not host:
         return None
     try:
         arp = Path("/proc/net/arp").read_text(encoding="utf-8", errors="replace")
     except Exception:
         return None
+    prefix = (version or "V04P27").strip().upper()
     for line in arp.splitlines()[1:]:
         parts = line.split()
         if len(parts) < 4:
@@ -2675,7 +2766,7 @@ def _stick_topic_from_host(host: str | None) -> str | None:
             continue
         compact = "".join(ch for ch in mac.upper() if ch in "0123456789ABCDEF")
         if len(compact) == 12:
-            return f"V04P27/SMT{compact}"
+            return f"{prefix}/SMT{compact}"
     return None
 
 

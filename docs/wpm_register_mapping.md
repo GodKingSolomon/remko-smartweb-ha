@@ -51,3 +51,44 @@ From the 35 IDs reported in issue #13:
 When reporting a mapping, include the device model and firmware, the setting
 changed, both forward and reverse transitions, and approximate timestamps.
 Remove credentials and personal data before sharing diagnostics.
+
+## WKM 105 Pro: identified values and remaining validation
+
+The WKM-specific profile extends the general WPM profile. It can decode
+WKM-only MQTT status frames even when no generic WPM IDs are included.
+Known mappings tested with synthetic, **redacted** value frames include:
+
+| SmartWeb value ID | Decoding / entity | Notes |
+|---|---|---|
+| `5600` | `wpm_environmental_energy_kwh`, integer kWh | ±1 kWh jitter observed; `MEASUREMENT`, no `device_class` |
+| `5119`, `5105` | Thermal / electrical energy, integer kWh | `TOTAL_INCREASING` only for these normal counters |
+| `5321`, `5320`, `5314` | Power, tenths of kW | Validate device-specific availability |
+| `5205` | Compressor frequency, Hz | Value as reported |
+| `5131`, `5038` | Buffer / DHW target temperature, tenths °C | Read-only telemetry |
+| `5582` | Flow, tenths L/min | Validate scaling on device |
+| `5613`, `5614` | Pressures, tenths bar | Validate scaling on device |
+| `1951`, `1079`, `1936`, `2149` | Main, DHW, profile and time-mode selects | Writes require confirmed readback |
+
+**Register 5600 / recorder:** This energy value is *not monotonic* on the
+observed WKM 105 Pro. Assigning `TOTAL_INCREASING` would interpret a small
+downward correction as a counter reset. The integration therefore presents
+this sensor as `state_class=measurement`, with unit `kWh` and **no**
+`device_class` (Home Assistant forbids `energy` + `measurement`). It remains
+a readable kWh value, but is not an energy-meter entity and must not be
+added to the Energy Dashboard as a consumption source. Other monotonic
+energy sensors retain `device_class=energy` and `total_increasing`.
+Older Home Assistant long-term statistics for the same entity may require
+inspection or repair in Developer Tools → Statistics after upgrading. Unit
+tests validate the metadata and the 1000 → 999 → 1000 kWh transition; they
+do **not** operate a real Home Assistant recorder database.
+
+**Value ID 4113 / manual defrost:** This is a SmartWeb *value ID*, not a
+Modbus register number. Both the WPM read translation and write translation
+map it to **Modbus coil 88** (decimal; address `0x0058`). A read of coil 88
+= 0 produces `4113: "00"`; a read of coil 88 = 1 produces `"01"`.
+Coil 82 must not be confused with coil 88. The WPM value writer exposes the
+same ID but the device-side effects, permissions and pulse/hold behavior of
+manual defrost are **not verified**. Do not automate this control without
+manufacturer guidance and device readback testing.
+
+**Soak test status:** Not completed in this repository snapshot.

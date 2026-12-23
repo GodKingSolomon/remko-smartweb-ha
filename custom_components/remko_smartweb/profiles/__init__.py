@@ -16,7 +16,7 @@ from .diagnostics import DiagnosticsDeviceProfile
 from .domestic_hot_water import DomesticHotWaterDeviceProfile
 from .kwt import KwtDeviceProfile, looks_like_kwt_name
 from .lte import LteDeviceProfile, looks_like_lte_name
-from .wpm import WpmDeviceProfile, WspDeviceProfile, looks_like_wpm_name
+from .wpm import WkmDeviceProfile, WpmDeviceProfile, WspDeviceProfile, looks_like_wpm_name
 
 
 def detect_device_kind(device_name: str | None, data: dict | None, configured_kind: str = DEVICE_KIND_AUTO) -> str:
@@ -75,6 +75,7 @@ __all__ = [
     "SensorDescription",
     "SmartWebDeviceProfile",
     "WpmDeviceProfile",
+    "WkmDeviceProfile",
     "WspDeviceProfile",
     "detect_device_kind",
     "get_ac_uart_climate_profile",

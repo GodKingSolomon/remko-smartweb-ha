@@ -15,6 +15,29 @@ There are two hardware cases:
 
 Do not configure a DNS redirect for a device that already exposes local MQTT.
 
+## WKM 105 Pro connection notes
+
+The WKM 105 Pro is supported by an **experimental** WKM-specific status
+profile. **REMKO Cloud/SmartWeb** remains the default path when the device
+connects through the REMKO cloud. Local MQTT is possible only when the
+individual stick/SmartControl implementation exposes it or has been
+intentionally redirected to a local broker; do not assume that a WKM 105 Pro
+itself has an MQTT listener.
+
+On devices with direct MQTT, configure the local host, port and credentials
+for the actual device/stick. On cloud-only WiFi sticks, use the redirected
+broker path *only* after validating the broker and network prerequisites
+below. Do not apply a blanket DNS override. The MQTT topic prefix/version
+may differ across devices and firmware; prefer observed topic information
+and integration diagnostics over a hard-coded prefix.
+
+Start with read-only telemetry and confirm fresh status before writing WPM
+value IDs. The WKM manual-defrost control (`4113`, Modbus coil 88) is
+unverified for automated activation. See
+[WPM/WKM register notes](wpm_register_mapping.md) for sensor semantics and
+soak-test requirements. Never share raw MQTT payloads containing IDs or
+credentials without redaction.
+
 ## 📡 Direct Device MQTT
 
 Use this mode only when the stick/device provides an MQTT service on the local

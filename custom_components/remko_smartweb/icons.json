@@ -252,10 +252,70 @@
         "default": "mdi:clipboard-pulse-outline"
       },
       "communication_status": {
-        "default": "mdi:access-point-network"
+        "default": "mdi:access-point-network",
+        "state": {
+          "ok": "mdi:check-circle",
+          "incomplete": "mdi:alert-outline",
+          "error": "mdi:alert-circle-outline",
+          "offline": "mdi:lan-disconnect"
+        }
       },
       "register_mapping_capture": {
         "default": "mdi:database-search"
+      },
+      "wpm_absence_mode": {
+        "default": "mdi:home-export-outline"
+      },
+      "wpm_party_mode": {
+        "default": "mdi:party-popper"
+      },
+      "wpm_heating_circuit_mode": {
+        "default": "mdi:radiator"
+      },
+      "wpm_dhw_heating": {
+        "default": "mdi:water-boiler"
+      },
+      "wpm_environmental_energy_kwh": {
+        "default": "mdi:leaf"
+      },
+      "wpm_co2_savings_kg": {
+        "default": "mdi:molecule-co2"
+      },
+      "wpm_tree_equivalent": {
+        "default": "mdi:tree"
+      },
+      "wpm_hp1_pump_speed_pct": {
+        "default": "mdi:water-pump"
+      },
+      "wpm_compressor_frequency_hz": {
+        "default": "mdi:engine"
+      },
+      "wpm_actual_flow_rate": {
+        "default": "mdi:water-pump"
+      },
+      "wpm_expansion_valve_pct": {
+        "default": "mdi:valve"
+      },
+      "wpm_demand_mode": {
+        "default": "mdi:radiator"
+      },
+      "wpm_dhw_demand_state": {
+        "default": "mdi:water-boiler"
+      },
+      "wpm_storage_energy_state": {
+        "default": "mdi:water-boiler"
+      },
+      "wpm_circulation_pump_q4": {
+        "default": "mdi:water-pump"
+      },
+      "local_portal_status": {
+        "default": "mdi:lan-connect",
+        "state": {
+          "connected": "mdi:lan-connect",
+          "disconnected": "mdi:lan-disconnect",
+          "error": "mdi:alert-circle-outline",
+          "disabled": "mdi:lan-disconnect"
+        }
       }
     },
     "switch": {

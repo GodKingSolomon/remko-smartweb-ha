@@ -156,16 +156,16 @@ class RemkoSmartWebClimate(PendingStateMixin, CoordinatorEntity, ClimateEntity):
         return HVACAction.IDLE
 
     @property
-    def temperature_unit(self) -> UnitOfTemperature:
+    def native_temperature_unit(self) -> UnitOfTemperature:
         unit = self.coordinator.data.get("unit", "C")
         return UnitOfTemperature.FAHRENHEIT if unit == "F" else UnitOfTemperature.CELSIUS
 
     @property
-    def target_temperature(self):
+    def native_target_temperature(self):
         return self._display_value("setpoint")
 
     @property
-    def current_temperature(self):
+    def native_current_temperature(self):
         return self.coordinator.data.get("room")
 
     @property

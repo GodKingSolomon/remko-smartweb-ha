@@ -70,6 +70,7 @@ Assistant. Keep the existing config entry; local MQTT settings introduced in
 | 🌡️ **Compact heat pump** | KWT 180–300 DC | REMKO Cloud | ⚠️ |
 | 🔥 **Heat pump** | WKF/WPM systems | Local MQTT on stick/device | ⚠️ |
 | 🔥 **Heat pump** | WSP systems | Local MQTT on stick/device | ⚠️ |
+| 🔥 **Heat pump** | WKM 105 Pro | Local MQTT / SmartWeb (device-dependent) | ⚠️ |
 
 ✅ Read and write confirmed &nbsp;·&nbsp; ⚠️ At least one direction is experimental
 or device-dependent &nbsp;·&nbsp; ❓ Not yet verified
@@ -77,6 +78,19 @@ or device-dependent &nbsp;·&nbsp; ❓ Not yet verified
 The table shows the confirmed/default connection path. Some cloud devices can
 also run locally, depending on their communication module. Models not listed
 here may still work and receive a **Diagnostics sensor** for verification.
+
+**WKM 105 Pro (experimental):** The WKM-specific profile exposes observed
+`wpm_*` temperatures, power, energy, pump, flow and pressure values plus WPM
+mode selects when those value IDs are reported. Do not assume every register
+or write is supported by every firmware. SmartWeb/cloud and local MQTT have
+separate requirements; see [Local MQTT setup](docs/local_connection_modes.md)
+and [WPM/WKM register notes](docs/wpm_register_mapping.md). Register `5600`
+(`wpm_environmental_energy_kwh`) is a **measurement** in kWh without an
+`energy` device class (which Home Assistant does not permit for measurements),
+not a monotonic energy counter, because readings may fluctuate by ±1 kWh.
+Manual-defrost value ID
+`4113` maps to Modbus coil **88**; treat it as an experimental control, not an
+automatic defrost command. Extended device soak testing is still pending.
 
 **Domestic hot water note:** REMKO requires a vacation end date before Vacation mode is activated. Set the `DHW vacation end date` date entity first, then select Vacation mode on the water-heater entity.
 

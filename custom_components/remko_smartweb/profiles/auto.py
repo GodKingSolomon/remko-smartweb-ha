@@ -6,7 +6,7 @@ from .diagnostics import DiagnosticsDeviceProfile
 from .domestic_hot_water import DomesticHotWaterDeviceProfile
 from .kwt import KwtDeviceProfile, looks_like_kwt_name
 from .lte import LteDeviceProfile, looks_like_lte_name
-from .wpm import WpmDeviceProfile, WspDeviceProfile, looks_like_wpm_name
+from .wpm import WkmDeviceProfile, WpmDeviceProfile, WspDeviceProfile, looks_like_wpm_name
 
 
 def _normalized_name(name: str | None) -> str:
@@ -57,6 +57,10 @@ def looks_like_wsp_name(device_name: str | None) -> bool:
     return "wsp" in _normalized_name(device_name)
 
 
+def looks_like_wkm_name(device_name: str | None) -> bool:
+    return "wkm" in _normalized_name(device_name)
+
+
 def get_specialized_profile(device_name: str | None, data: dict | None = None) -> SmartWebDeviceProfile | None:
     if looks_like_dhw_name(device_name):
         return DomesticHotWaterDeviceProfile()
@@ -69,6 +73,8 @@ def get_specialized_profile(device_name: str | None, data: dict | None = None) -
         return climate_profile
     if looks_like_wsp_name(device_name):
         return WspDeviceProfile()
+    if looks_like_wkm_name(device_name):
+        return WkmDeviceProfile()
     if looks_like_unsupported_heat_pump_name(device_name):
         return WpmDeviceProfile()
     if isinstance(data, dict):
@@ -90,6 +96,7 @@ class AutoDetectDeviceProfile(SmartWebDeviceProfile):
         self._lte = LteDeviceProfile()
         self._wpm = WpmDeviceProfile()
         self._wsp = WspDeviceProfile()
+        self._wkm = WkmDeviceProfile()
 
     def value_query_ids(self) -> tuple[int, ...]:
         if looks_like_dhw_name(self.device_name):
@@ -100,6 +107,8 @@ class AutoDetectDeviceProfile(SmartWebDeviceProfile):
             return self._kwt.value_query_ids()
         if looks_like_wsp_name(self.device_name):
             return self._wsp.value_query_ids()
+        if looks_like_wkm_name(self.device_name):
+            return self._wkm.value_query_ids()
         if looks_like_wpm_name(self.device_name):
             return self._wpm.value_query_ids()
         climate_profile = get_ac_uart_climate_profile(self.device_name)
@@ -119,6 +128,8 @@ class AutoDetectDeviceProfile(SmartWebDeviceProfile):
             return self._kwt.parse_values_status(values) or self._climate.parse_values_status(values)
         if looks_like_wsp_name(self.device_name):
             return self._wsp.parse_values_status(values)
+        if looks_like_wkm_name(self.device_name):
+            return self._wkm.parse_values_status(values)
         if looks_like_wpm_name(self.device_name):
             return self._wpm.parse_values_status(values)
         lte_status = self._lte.parse_values_status(values)
